@@ -225,6 +225,32 @@ function ribbons(g,w,h,t,squeeze,cy,alpha){
 }
 
 const from=(getParam('from')||'').slice(0,12);
+const TRACK_URL=''; // Paste your Render Web Service URL + /api/event once deployed
+const UTM=(getParam('utm_source')||'').toLowerCase().replace(/[^a-z0-9_-]/g,'').slice(0,40);
+let fallbackTracked=false,flushing=false;
+function getVid(){try{let v=localStorage.getItem('flow27_vid');if(!v){v=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('flow27_vid',v)}return v}catch(e){return ''}}
+function readQ(){try{const q=JSON.parse(localStorage.getItem('flow27_q')||'[]');return Array.isArray(q)?q:[]}catch(e){return []}}
+function writeQ(q){try{localStorage.setItem('flow27_q',JSON.stringify(q.slice(-30)))}catch(e){}}
+function flushQ(){
+  if(!TRACK_URL||flushing||!window.fetch)return;
+  const q=readQ();if(!q.length)return;
+  const batch=q.slice(0,25);
+  flushing=true;
+  try{
+    fetch(TRACK_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({events:batch}),keepalive:true})
+      .then(r=>{if(r&&r.ok){const cur=readQ();const sent=new Set(batch.map(i=>i.ts+':'+i.ev));writeQ(cur.filter(i=>!sent.has(i.ts+':'+i.ev)))}})
+      .catch(()=>{})
+      .then(()=>{flushing=false});
+  }catch(e){flushing=false}
+}
+function track(ev,extra){
+  if(!TRACK_URL)return;
+  try{
+    const item=Object.assign({ev,ts:Date.now(),vid:getVid(),lang:LG,from_friend:!!from,utm:UTM},extra||{});
+    const q=readQ();q.push(item);writeQ(q);
+    flushQ();
+  }catch(e){}
+}
 
 const WORDS=[['LOUD TESTIMONY','What you prayed about quietly, you’ll celebrate openly.','M12 40H30L72 18V78L30 58H12Z M24 60L30 86H42L38 62 M82 34L94 26 M84 48H97 M82 62L94 72'],['UNSTOPPABLE YOU','What delayed you won’t hold you this year.','M58 6L20 56H46L38 94L82 40H55L68 6Z'],['SWEET SURPRISE','Something you never planned will make you smile.','M14 40H86V54H14Z M20 54V90H80V54 M50 40V90 M50 40C20 36 26 8 50 40C74 8 80 36 50 40'],['FRONT ROW','You’ll stop watching others and take your place.','M28 8H72V52H28Z M18 52H82V66H18Z M24 66V92 M76 66V92 M50 18L54 28H64L56 34L59 44L50 38L41 44L44 34L36 28H46Z'],['GOLDEN CALL','One phone call will change your plans.','M22 12L38 10L46 32L36 40C42 54 52 62 62 66L70 56L90 66L88 82C70 100 10 50 22 12Z M58 20C72 22 80 30 82 44 M60 6C82 8 94 22 96 42'],['FULL POCKETS','Your effort will finally pay.','M36 24L28 8H72L64 24 M36 24H64C96 48 96 92 66 92H34C4 92 4 48 36 24Z M60 46C52 38 40 44 42 50C46 60 62 52 60 68C56 76 44 74 40 68 M50 36V80'],['QUIET WIN','You’ll succeed before they even notice.','M30 6L50 36L70 6 M50 36A28 28 0 1 0 50.1 36 M38 64L47 73L64 54'],['NEW CHAPTER','You’ll leave what made you small.','M50 24C36 12 20 12 8 18V84C20 78 36 78 50 90C64 78 80 78 92 84V18C80 12 64 12 50 24V90'],['RIGHT PEOPLE','You’ll meet someone who believes in you.','M32 18A14 14 0 1 0 32.1 18 M68 18A14 14 0 1 0 68.1 18 M8 86C8 40 56 40 56 86 M44 86C44 40 92 40 92 86'],['BIG YES','After many noes, this one will count.','M50 6A44 44 0 1 0 50.1 6 M26 52L44 70L76 32'],['DEEP REST','Your heart will be lighter.','M62 8C26 14 14 54 34 76C50 94 78 92 92 72C52 80 36 40 62 8Z M70 24H86L70 42H86'],['BOLD MOVE','The step you fear will be worth it.','M6 90L40 38L54 58L66 44L94 90Z M40 38V8L62 16L40 24'],['FIRST TIME','You’ll do something you’ve never done.','M30 34A18 18 0 1 0 30.1 34 M48 52H92V70 M76 52V66'],['HOME JOY','Good news will reach your family.','M10 48L50 12L90 48 M20 42V90H80V42 M50 78C20 58 40 40 50 56C60 40 80 58 50 78'],['SECOND CHANCE','What you missed will come around again.','M20 40C32 8 74 8 84 40 M84 18V42H62 M80 62C68 94 26 94 16 62 M16 86V60H38'],['RISING STAR','People will start calling your name.','M62 6L70 28H94L75 43L82 66L62 52L42 66L49 43L30 28H54Z M34 62L8 90 M48 72L32 92 M20 56L6 68']];
 const pick=n=>{let h=2027;for(const ch of n.toLowerCase())h=(h*31+ch.codePointAt(0))>>>0;return WORDS[h%WORDS.length]};
@@ -265,13 +291,15 @@ function lang(){
   if(p===0)lastPct=-1;
   if(!$('s3').hidden)updateShareUI();
 }
-$('lg').onclick=()=>{LG=tr('fr','en');lang()};
+$('lg').onclick=()=>{LG=tr('fr','en');lang();track('lang_toggle')};
 lang();
+track('visit');
 
 function next(){
   me=$('name').value.trim();
   if(!me)return $('name').focus();
   $('name').blur();
+  track('name_entered');
   surge=1;
   show(2);
 }
@@ -372,6 +400,7 @@ function launch(){
   $('flood').style.background=`linear-gradient(160deg,${THEME[k][0]},${THEME[k][1]})`;
   $('s3').style.background=`linear-gradient(${THEME[k][1]},#000)`;
   $('flood').hidden=false;
+  track('word_revealed',{word:w[0]});
   show$();
   poster(w);
   setTimeout(()=>{$('flood').hidden=true;show(3);surge=1},5600);
@@ -541,6 +570,7 @@ document.addEventListener('visibilitychange',()=>{
   }else{
     if($('s3').hidden)startBg();
     if(S.length>0)startFx();
+    flushQ();
   }
 });
 
@@ -734,6 +764,7 @@ function showOpenBrowserTip(){
   $('how').hidden=true;
   $('tip').textContent=tr('Open this page in Chrome or Safari to share your picture.','Ouvre cette page dans Chrome ou Safari pour partager ton image.');
   $('tip').hidden=false;
+  if(!fallbackTracked){fallbackTracked=true;track('share_fallback',{word:activeWord?activeWord[0]:'',can_share:false})}
 }
 function updateShareUI(){
   if(!file)return;
@@ -745,7 +776,7 @@ function updateShareUI(){
     showOpenBrowserTip();
   }
 }
-function sharePic(){
+function sharePic(channel){
   if(sharing)return;
   if(!file){
     $('tip').textContent=tr('Getting your picture ready. Tap again in a moment.','Ton image arrive. Touche encore dans un instant.');
@@ -778,6 +809,7 @@ function sharePic(){
       return;
     }
   }
+  track(channel==='wa'?'share_wa':'share_any',{word:activeWord?activeWord[0]:'',can_share:true});
   sharePromise.then(()=>{
     if(!payload.text&&navigator.clipboard&&navigator.clipboard.writeText){
       navigator.clipboard.writeText(text).catch(()=>{});
@@ -787,8 +819,8 @@ function sharePic(){
     showOpenBrowserTip();
   }).finally(()=>{sharing=false});
 }
-$('wa').onclick=sharePic;
-$('any').onclick=sharePic;
+$('wa').onclick=()=>sharePic('wa');
+$('any').onclick=()=>sharePic('any');
 </script>
 </body>
 </html>
