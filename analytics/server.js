@@ -26,6 +26,7 @@ const ALLOWED_EVENTS = new Set([
   'share_any',
   'share_fallback',
   'lang_toggle',
+  'channel_click',
 ]);
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -281,6 +282,7 @@ function aggregateRows(rows, range) {
     shareTotal: 0,
     shareFallback: 0,
     langToggle: 0,
+    channelClicks: 0,
     friendVisits: 0,
     inAppVisits: 0,
   };
@@ -353,6 +355,8 @@ function aggregateRows(rows, range) {
       totals.shareFallback += 1;
     } else if (r.ev === 'lang_toggle') {
       totals.langToggle += 1;
+    } else if (r.ev === 'channel_click') {
+      totals.channelClicks += 1;
     }
   }
 
@@ -483,7 +487,7 @@ const server = http.createServer(async (req, res) => {
           lang: item.lang === 'fr' ? 'fr' : 'en',
           from_friend: Boolean(item.from_friend),
           utm: cleanUtm(item.utm),
-          word: ev === 'word_revealed' || ev.startsWith('share_') ? cleanWord(item.word) : '',
+          word: ev === 'word_revealed' || ev.startsWith('share_') || ev === 'channel_click' ? cleanWord(item.word) : '',
           device,
           in_app: inApp,
           can_share: typeof item.can_share === 'boolean' ? item.can_share : null,

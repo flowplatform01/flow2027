@@ -93,7 +93,7 @@ th{color:var(--muted);font-weight:600;font-size:.72rem;text-transform:uppercase;
 tr:last-child td{border-bottom:0}
 .evTag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:.72rem;font-weight:600;background:rgba(40,196,255,.14);color:#9ee6ff}
 .evTag.share_wa,.evTag.share_any{background:rgba(37,211,102,.15);color:#7dffb2}
-.evTag.share_fallback{background:rgba(255,212,107,.15);color:#ffe28c}
+.evTag.share_fallback,.evTag.channel_click{background:rgba(255,212,107,.15);color:#ffe28c}
 .empty{color:var(--muted);font-size:.84rem;padding:12px 0}
 .foot{text-align:center;color:var(--muted);font-size:.74rem;margin-top:20px}
 </style>
@@ -312,6 +312,7 @@ async function loadStats(){
       {name:'3. Word Revealed',count:t.wordRevealed},
       {name:'4. Share to WhatsApp',count:t.shareWa},
       {name:'5. Share Anywhere',count:t.shareAny},
+      {name:'6. Channel Link Tapped',count:t.channelClicks||0},
       {name:'Fallback Shown (In-App)',count:t.shareFallback}
     ],fMax,'');
     renderBars($('sources'),d.sources,0,'y');
