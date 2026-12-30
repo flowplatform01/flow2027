@@ -80,10 +80,12 @@ button:active{transform:scale(.98)}
 #tip{font-size:.76rem;line-height:1.35;max-width:340px;padding:10px 13px;border-radius:12px;background:rgba(0,0,0,.6);border:1.5px solid rgba(255,212,107,.6);color:#fff;font-weight:700}
 #how{font-size:.72rem;line-height:1.25;max-width:340px;color:rgba(255,255,255,.85);text-wrap:balance;margin-top:2px}
 #wa{background:#25d366;color:#04123f;padding:15px 16px;box-shadow:0 6px 20px rgba(0,0,0,.33)}
-#any{padding:11px 14px;font-size:.84rem;border:1.5px solid rgba(255,255,255,.3);color:rgba(255,255,255,.9)}
-#ch{display:block;width:100%;max-width:340px;padding:10px 12px;border-radius:12px;background:rgba(40,196,255,.14);border:1px solid rgba(40,196,255,.48);color:#a9ecff;font:700 .74rem/1.25 Unbounded,system-ui,-apple-system,sans-serif;text-align:center;text-decoration:none}
+#any{padding:8px 12px;font-size:.74rem;border:1px solid rgba(255,255,255,.22);color:rgba(255,255,255,.78);font-weight:700}
+#ch{position:relative;overflow:hidden;display:block;width:100%;max-width:340px;padding:13px 14px;border-radius:14px;background:linear-gradient(180deg,#4dd4ff,#15b0ff);border:1.5px solid #9ce8ff;color:#04123f;font:900 .78rem/1.25 Unbounded,system-ui,-apple-system,sans-serif;text-align:center;text-decoration:none;box-shadow:0 6px 22px rgba(40,196,255,.38)}
+#ch::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:45%;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.45),rgba(255,255,255,0));transform:skewX(-22deg);animation:shine 3.6s ease-in-out infinite;pointer-events:none}
+@keyframes shine{0%,55%{transform:translate3d(0,0,0) skewX(-22deg)}100%{transform:translate3d(420%,0,0) skewX(-22deg)}}
 #ch:active{transform:scale(.98)}
-#s3.no-share #wa,#s3.no-share #any{opacity:.42}
+#s3.no-share #wa,#s3.no-share #any{opacity:.38}
 footer{position:fixed;left:0;right:0;bottom:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:4;font-size:.7rem;color:rgba(255,255,255,.67);pointer-events:none}
 footer b{color:#fff;font-size:.9rem}
 footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out infinite;will-change:transform}
@@ -116,8 +118,8 @@ footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out 
   input,button{padding:13px 14px;font-size:.94rem}
   #s3{gap:7px;padding:10px 16px 40px;padding:calc(10px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom))}
   #wa{padding:12px 14px;font-size:.92rem}
-  #any{padding:9px 12px;font-size:.8rem}
-  #ch{padding:8px 10px;font-size:.66rem}
+  #any{padding:7px 10px;font-size:.7rem}
+  #ch{padding:11px 12px;font-size:.7rem}
   #tip{font-size:.7rem;padding:7px 10px}
   #how{font-size:.68rem}
   footer{bottom:9px;bottom:calc(9px + env(safe-area-inset-bottom));font-size:.64rem}
@@ -130,8 +132,8 @@ footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out 
 }
 @media (max-height:580px){
   #s3 #wa{padding:10px 12px;font-size:.86rem}
-  #s3 #any{padding:8px 10px;font-size:.76rem}
-  #s3 #ch{padding:7px 8px;font-size:.62rem}
+  #s3 #any{padding:6px 10px;font-size:.66rem}
+  #s3 #ch{padding:10px 10px;font-size:.65rem}
 }
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.01s!important;animation-iteration-count:1!important;transition-duration:.01s!important}
