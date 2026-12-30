@@ -301,7 +301,17 @@ function lang(){
 }
 $('lg').onclick=()=>{LG=tr('fr','en');lang();track('lang_toggle')};
 lang();
-track('visit');
+(function(){
+  const srcKey=(from?'f':'')+'|'+UTM,t=Date.now(),win=30*60*1000;
+  try{
+    if(sessionStorage.getItem('flow27_sv')===srcKey){flushQ();return}
+    const prev=JSON.parse(localStorage.getItem('flow27_vl')||'{}');
+    if(prev.k===srcKey&&prev.t&&t-prev.t<win){sessionStorage.setItem('flow27_sv',srcKey);flushQ();return}
+    sessionStorage.setItem('flow27_sv',srcKey);
+    localStorage.setItem('flow27_vl',JSON.stringify({k:srcKey,t}));
+  }catch(e){}
+  track('visit');
+})();
 
 function next(){
   me=$('name').value.trim();

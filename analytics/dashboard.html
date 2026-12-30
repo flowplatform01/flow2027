@@ -294,7 +294,7 @@ async function loadStats(){
     $('chartNote').textContent=range==='24h'?'hourly (UTC)':'daily (UTC)';
 
     $('kVisits').textContent=t.visits;
-    $('kUnique').textContent=t.uniqueVisitors+' unique visitors';
+    $('kUnique').textContent=t.uniqueVisitors+' unique'+(t.rawVisits>t.visits?' ('+t.rawVisits+' loads)':' visitors');
     $('kReveals').textContent=t.wordRevealed;
     $('kComplete').textContent=rt.completionPct+'% completion';
     $('kShares').textContent=t.shareTotal;

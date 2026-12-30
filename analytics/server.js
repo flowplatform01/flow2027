@@ -274,6 +274,7 @@ function aggregateRows(rows, range) {
   const since = rangeSince(range);
   const totals = {
     visits: 0,
+    rawVisits: 0,
     uniqueVisitors: 0,
     nameEntered: 0,
     wordRevealed: 0,
@@ -292,6 +293,9 @@ function aggregateRows(rows, range) {
   const wordsMap = new Map();
   const langs = { en: 0, fr: 0 };
   const buckets = new Map();
+  const lastVisitByKey = new Map();
+  const dupVisits = new Set();
+  const VISIT_WINDOW_MS = 30 * 60 * 1000;
 
   // Pre-seed empty buckets for clean chart continuity
   const now = new Date();
@@ -312,9 +316,12 @@ function aggregateRows(rows, range) {
     }
   }
 
-  for (const r of rows) {
+  const ordered = rows
+    .filter(r => !since || (r.ts instanceof Date ? r.ts : new Date(r.ts)) >= since)
+    .sort((a, b) => new Date(a.ts) - new Date(b.ts));
+
+  for (const r of ordered) {
     const ts = r.ts instanceof Date ? r.ts : new Date(r.ts);
-    if (since && ts < since) continue;
     const key = range === '24h' ? ts.toISOString().slice(0, 13) : ts.toISOString().slice(0, 10);
     if (!buckets.has(key)) {
       buckets.set(key, {
@@ -328,6 +335,14 @@ function aggregateRows(rows, range) {
     visitorSet.add(r.vid);
 
     if (r.ev === 'visit') {
+      totals.rawVisits += 1;
+      const vKey = `${r.vid}|${r.from_friend ? 1 : 0}|${r.utm || ''}`;
+      const prevTs = lastVisitByKey.get(vKey);
+      if (prevTs !== undefined && ts.getTime() - prevTs < VISIT_WINDOW_MS) {
+        dupVisits.add(r);
+        continue;
+      }
+      lastVisitByKey.set(vKey, ts.getTime());
       totals.visits += 1;
       b.visits += 1;
       if (r.from_friend) totals.friendVisits += 1;
@@ -368,10 +383,10 @@ function aggregateRows(rows, range) {
       .slice(0, max)
       .map(([name, count]) => ({ name, count }));
 
-  const recent = rows
-    .filter(r => !since || (r.ts instanceof Date ? r.ts : new Date(r.ts)) >= since)
-    .sort((a, b) => new Date(b.ts) - new Date(a.ts))
-    .slice(0, 30)
+  const recent = ordered
+    .filter(r => !dupVisits.has(r))
+    .slice(-30)
+    .reverse()
     .map(r => ({
       ts: (r.ts instanceof Date ? r.ts : new Date(r.ts)).toISOString(),
       ev: r.ev,
