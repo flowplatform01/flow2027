@@ -262,16 +262,27 @@ function readBody(req) {
 }
 
 // ---------- Analytics aggregation ----------
+function parseIso(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
 function rangeSince(range) {
   const now = Date.now();
+  if (range === '1h') return new Date(now - 60 * 60 * 1000);
   if (range === '24h') return new Date(now - 24 * 60 * 60 * 1000);
   if (range === '7d') return new Date(now - 7 * 24 * 60 * 60 * 1000);
   if (range === '30d') return new Date(now - 30 * 24 * 60 * 60 * 1000);
   return null;
 }
 
-function aggregateRows(rows, range) {
-  const since = rangeSince(range);
+function aggregateRows(rows, range, fromDate, toDate) {
+  const since = fromDate || rangeSince(range);
+  const until = toDate || null;
+  const spanMs = since && until ? until.getTime() - since.getTime() : null;
+  const useHourly = range === '1h' || range === '24h' || (spanMs !== null && spanMs <= 48 * 3600000);
+
   const totals = {
     visits: 0,
     rawVisits: 0,
@@ -299,37 +310,53 @@ function aggregateRows(rows, range) {
 
   // Pre-seed empty buckets for clean chart continuity
   const now = new Date();
-  if (range === '24h') {
+  if (range === '24h' && !fromDate && !toDate) {
     for (let i = 23; i >= 0; i--) {
       const d = new Date(now.getTime() - i * 3600000);
       const key = d.toISOString().slice(0, 13);
       buckets.set(key, { label: key.slice(11, 13) + ':00', visits: 0, reveals: 0, shares: 0 });
     }
-  } else {
+  } else if (range === '1h' && !fromDate && !toDate) {
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 5 * 60000);
+      const mm = String(Math.floor(d.getUTCMinutes() / 5) * 5).padStart(2, '0');
+      const key = d.toISOString().slice(0, 14) + mm;
+      buckets.set(key, { label: key.slice(11, 16), visits: 0, reveals: 0, shares: 0 });
+    }
+  } else if ((range === '7d' || range === '30d') && !fromDate && !toDate) {
     const days = range === '30d' ? 30 : 7;
-    if (range === '7d' || range === '30d') {
-      for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(now.getTime() - i * 86400000);
-        const key = d.toISOString().slice(0, 10);
-        buckets.set(key, { label: key.slice(5), visits: 0, reveals: 0, shares: 0 });
-      }
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      buckets.set(key, { label: key.slice(5), visits: 0, reveals: 0, shares: 0 });
     }
   }
 
   const ordered = rows
-    .filter(r => !since || (r.ts instanceof Date ? r.ts : new Date(r.ts)) >= since)
+    .filter(r => {
+      const ts = r.ts instanceof Date ? r.ts : new Date(r.ts);
+      if (since && ts < since) return false;
+      if (until && ts > until) return false;
+      return true;
+    })
     .sort((a, b) => new Date(a.ts) - new Date(b.ts));
 
   for (const r of ordered) {
     const ts = r.ts instanceof Date ? r.ts : new Date(r.ts);
-    const key = range === '24h' ? ts.toISOString().slice(0, 13) : ts.toISOString().slice(0, 10);
+    let key, label;
+    if (range === '1h' && !fromDate && !toDate) {
+      const mm = String(Math.floor(ts.getUTCMinutes() / 5) * 5).padStart(2, '0');
+      key = ts.toISOString().slice(0, 14) + mm;
+      label = key.slice(11, 16);
+    } else if (useHourly) {
+      key = ts.toISOString().slice(0, 13);
+      label = key.slice(11, 13) + ':00';
+    } else {
+      key = ts.toISOString().slice(0, 10);
+      label = key.slice(5);
+    }
     if (!buckets.has(key)) {
-      buckets.set(key, {
-        label: range === '24h' ? key.slice(11, 13) + ':00' : key.slice(5),
-        visits: 0,
-        reveals: 0,
-        shares: 0,
-      });
+      buckets.set(key, { label, visits: 0, reveals: 0, shares: 0 });
     }
     const b = buckets.get(key);
     visitorSet.add(r.vid);
@@ -405,39 +432,143 @@ function aggregateRows(rows, range) {
   return {
     mode: pool ? 'postgres' : 'memory',
     range,
+    granularity: range === '1h' && !fromDate && !toDate ? '5m' : useHourly ? 'hour' : 'day',
     generatedAt: now.toISOString(),
     totals,
     rates: {
       completionPct: pct(totals.wordRevealed, totals.visits),
       sharePct: pct(totals.shareTotal, totals.wordRevealed),
+      channelPct: pct(totals.channelClicks, totals.wordRevealed),
       friendPct: pct(totals.friendVisits, totals.visits),
       inAppPct: pct(totals.inAppVisits, totals.visits),
     },
     series,
-    sources: sortTop(sourcesMap, 10),
+    sources: sortTop(sourcesMap, 12),
     devices: sortTop(devicesMap, 6),
     languages: langs,
-    words: sortTop(wordsMap, 12),
+    words: sortTop(wordsMap, 48),
     recent,
   };
 }
 
-async function getStats(range) {
-  const allowed = new Set(['24h', '7d', '30d', 'all']);
-  const r = allowed.has(range) ? range : '7d';
-  if (!pool) {
-    return aggregateRows(memEvents, r);
+async function fetchEventsRaw(fromDate, toDate, maxRows) {
+  if (!pool) return memEvents;
+  const conds = [];
+  const params = [];
+  if (fromDate) {
+    params.push(fromDate.toISOString());
+    conds.push(`ts >= $${params.length}`);
   }
-  const since = rangeSince(r);
-  const res = since
-    ? await pool.query(
-        'SELECT ts, ev, vid, lang, from_friend, utm, word, device, in_app FROM events WHERE ts >= $1 ORDER BY ts DESC LIMIT 50000',
-        [since.toISOString()]
-      )
-    : await pool.query(
-        'SELECT ts, ev, vid, lang, from_friend, utm, word, device, in_app FROM events ORDER BY ts DESC LIMIT 50000'
-      );
-  return aggregateRows(res.rows, r);
+  if (toDate) {
+    params.push(toDate.toISOString());
+    conds.push(`ts <= $${params.length}`);
+  }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  params.push(maxRows);
+  const res = await pool.query(
+    `SELECT ts, ev, vid, lang, from_friend, utm, word, device, in_app FROM events ${where} ORDER BY ts DESC LIMIT $${params.length}`,
+    params
+  );
+  return res.rows;
+}
+
+async function getStats(range, fromParam, toParam) {
+  const allowed = new Set(['1h', '24h', '7d', '30d', 'all', 'custom']);
+  const fromDate = parseIso(fromParam);
+  const toDate = parseIso(toParam);
+  const r = fromDate || toDate ? 'custom' : (allowed.has(range) ? range : '7d');
+  const since = fromDate || rangeSince(r);
+  const rows = await fetchEventsRaw(since, toDate, 50000);
+  return aggregateRows(rows, r, fromDate, toDate);
+}
+
+function csvCell(v) {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+async function queryActivity(params, maxExport) {
+  const fromDate = parseIso(params.get('from'));
+  const toDate = parseIso(params.get('to'));
+  const evFilter = params.get('ev') || '';
+  const deviceFilter = params.get('device') || '';
+  const langFilter = params.get('lang') || '';
+  const inAppFilter = params.get('in_app') || '';
+  const qFilter = (params.get('q') || '').trim().toLowerCase();
+  const dedupe = params.get('dedupe') !== '0';
+  const page = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
+  const allowedLimits = new Set([10, 20, 50, 100]);
+  const rawLimit = parseInt(params.get('limit') || '20', 10) || 20;
+  const limit = allowedLimits.has(rawLimit) ? rawLimit : 20;
+
+  // Fetch window slightly wider on `from` so dedupe accurately catches visits right across the edge
+  const rows = await fetchEventsRaw(fromDate, toDate, 50000);
+  const ordered = rows
+    .filter(r => {
+      const ts = r.ts instanceof Date ? r.ts : new Date(r.ts);
+      if (fromDate && ts < fromDate) return false;
+      if (toDate && ts > toDate) return false;
+      return true;
+    })
+    .sort((a, b) => new Date(a.ts) - new Date(b.ts));
+
+  const lastVisitByKey = new Map();
+  const VISIT_WINDOW_MS = 30 * 60 * 1000;
+  const filtered = [];
+  for (const r of ordered) {
+    const ts = r.ts instanceof Date ? r.ts : new Date(r.ts);
+    let isDup = false;
+    if (r.ev === 'visit') {
+      const vKey = `${r.vid}|${r.from_friend ? 1 : 0}|${r.utm || ''}`;
+      const prevTs = lastVisitByKey.get(vKey);
+      if (prevTs !== undefined && ts.getTime() - prevTs < VISIT_WINDOW_MS) {
+        isDup = true;
+      } else {
+        lastVisitByKey.set(vKey, ts.getTime());
+      }
+    }
+    if (dedupe && isDup) continue;
+    if (evFilter && ALLOWED_EVENTS.has(evFilter) && r.ev !== evFilter) continue;
+    if (deviceFilter && r.device !== deviceFilter) continue;
+    if (langFilter && (langFilter === 'fr' ? r.lang !== 'fr' : r.lang !== 'en')) continue;
+    if (inAppFilter === '1' && !r.in_app) continue;
+    if (inAppFilter === '0' && r.in_app) continue;
+    const src = r.utm || (r.from_friend ? 'friend_link' : 'direct');
+    if (qFilter) {
+      const hay = `${r.word || ''} ${src} ${r.ev} ${r.device || ''}`.toLowerCase();
+      if (!hay.includes(qFilter)) continue;
+    }
+    filtered.push({
+      ts: ts.toISOString(),
+      ev: r.ev,
+      lang: r.lang,
+      from_friend: r.from_friend,
+      utm: r.utm,
+      src,
+      word: r.word || '',
+      device: r.device || 'Other',
+      in_app: Boolean(r.in_app),
+      dup: isDup,
+    });
+  }
+
+  filtered.reverse();
+  const total = filtered.length;
+  if (maxExport) {
+    return { total, items: filtered.slice(0, maxExport) };
+  }
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, pages);
+  const start = (safePage - 1) * limit;
+  return {
+    total,
+    page: safePage,
+    limit,
+    pages,
+    items: filtered.slice(start, start + limit),
+  };
 }
 
 // ---------- Request Router ----------
@@ -567,10 +698,51 @@ const server = http.createServer(async (req, res) => {
     const session = getSession(req);
     if (!session) return sendJson(res, 401, { error: 'unauthorized' });
     try {
-      const stats = await getStats(url.searchParams.get('range') || '7d');
+      const stats = await getStats(
+        url.searchParams.get('range') || '7d',
+        url.searchParams.get('from'),
+        url.searchParams.get('to')
+      );
       return sendJson(res, 200, stats);
     } catch (e) {
       console.error('[flow-pulse] stats error:', e.message);
+      return sendJson(res, 500, { error: 'db_error' });
+    }
+  }
+
+  if (req.method === 'GET' && p === '/api/events') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    try {
+      const data = await queryActivity(url.searchParams, 0);
+      return sendJson(res, 200, data);
+    } catch (e) {
+      console.error('[flow-pulse] events error:', e.message);
+      return sendJson(res, 500, { error: 'db_error' });
+    }
+  }
+
+  if (req.method === 'GET' && p === '/api/events.csv') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    try {
+      const data = await queryActivity(url.searchParams, 10000);
+      const header = 'timestamp,event,word,source,device,in_app,lang,from_friend,duplicate_visit';
+      const lines = data.items.map(r =>
+        [r.ts, r.ev, r.word, r.src, r.device, r.in_app ? 'yes' : 'no', r.lang, r.from_friend ? 'yes' : 'no', r.dup ? 'yes' : 'no']
+          .map(csvCell)
+          .join(',')
+      );
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="flow2027-events.csv"',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end([header, ...lines].join('\n'));
+      return;
+    } catch (e) {
+      console.error('[flow-pulse] csv error:', e.message);
       return sendJson(res, 500, { error: 'db_error' });
     }
   }
