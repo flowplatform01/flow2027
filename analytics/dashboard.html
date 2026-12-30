@@ -6,6 +6,13 @@
 <title>flow.ltd - 2027 Pulse</title>
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#01061c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Flow Pulse">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -146,6 +153,31 @@ tr:last-child td{border-bottom:0}
 .pageInfo{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;padding:0 4px}
 .loadingRow{opacity:.55;transition:opacity .15s}
 
+/* Push & Install Modal */
+.modalBg{position:fixed;inset:0;background:rgba(1,6,28,.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px;z-index:50}
+.modalCard{width:100%;max-width:560px;max-height:90vh;overflow-y:auto;background:#071232;border:1px solid var(--line-strong);border-radius:16px;padding:20px;box-shadow:0 24px 64px rgba(0,0,0,.65)}
+.modalHead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.modalHead h2{margin:0;font-size:1.05rem}
+.mNote{font-size:.8rem;color:var(--muted);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;line-height:1.4}
+.mNote.warn{border-color:rgba(255,212,107,.45);background:rgba(255,212,107,.08);color:#ffe9a8}
+.mNote.ok{border-color:rgba(37,211,102,.4);background:rgba(37,211,102,.1);color:#9fffc4}
+.mRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.mRow .field{flex:1;min-width:160px;padding:8px 10px;font-size:.82rem}
+.mSecTitle{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;margin:14px 0 8px}
+.prefGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+@media (max-width:520px){.prefGrid{grid-template-columns:1fr}}
+.prefItem{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);font-size:.8rem;cursor:pointer;user-select:none}
+.prefItem input{accent-color:var(--cyan);width:15px;height:15px;margin:0;flex:none}
+.prefItem small{display:block;color:var(--muted);font-size:.69rem}
+.devList{display:flex;flex-direction:column;gap:6px}
+.devItem{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);font-size:.78rem}
+.devItem small{color:var(--muted)}
+.btnDot{width:7px;height:7px;border-radius:50%;background:var(--muted);display:inline-block}
+.btnDot.on{background:var(--green);box-shadow:0 0 8px rgba(37,211,102,.8)}
+.mMsg{font-size:.8rem;min-height:1.2em;margin-top:8px;color:var(--cyan)}
+.mMsg.err{color:var(--red)}
+.mMsg.ok{color:#7dffb2}
+
 .foot{text-align:center;color:var(--muted);font-size:.74rem;margin-top:20px}
 </style>
 </head>
@@ -179,6 +211,8 @@ tr:last-child td{border-bottom:0}
         <button class="btn" data-r="30d" type="button">30d</button>
         <button class="btn" data-r="all" type="button">All</button>
       </div>
+      <button class="btn btnAccent btnSm" id="installBtn" type="button" hidden>Install App</button>
+      <button class="btn btnGhost btnSm" id="pushBtn" type="button"><i class="btnDot" id="pushDot"></i>Push Alerts</button>
       <button class="btn btnGhost btnSm active" id="autoBtn" type="button">Auto: ON</button>
       <button class="btn btnGhost btnSm" id="refreshBtn" type="button">Refresh</button>
       <button class="btn btnGhost btnSm" id="logoutBtn" type="button">Log out</button>
@@ -314,6 +348,82 @@ tr:last-child td{border-bottom:0}
   <div class="foot">flow.ltd private analytics - anonymous daily visitor hashes only, zero personal names stored.</div>
 </div>
 
+<!-- Push Alerts Modal -->
+<div class="modalBg" id="pushModal" hidden>
+  <div class="modalCard" role="dialog" aria-modal="true" aria-labelledby="pushTitle">
+    <div class="modalHead">
+      <h2 id="pushTitle">Push Notifications &amp; App Alerts</h2>
+      <button class="btn btnGhost btnSm" id="pushClose" type="button">Close</button>
+    </div>
+
+    <div class="mNote" id="pushStatusBox">Checking browser push support...</div>
+    <div class="mNote warn" id="iosHintBox" hidden>
+      On <b>iPhone / iPad</b>, Web Push only works after installing this app: tap <b>Share</b> &rarr; <b>Add to Home Screen</b>, open <b>Flow Pulse</b> from your Home Screen, then enable Push Alerts.
+    </div>
+
+    <div class="mRow">
+      <input class="field" id="pushLabel" maxlength="60" placeholder="Device name (e.g. Caleb's Android)">
+      <button class="btn btnAccent btnSm" id="pushToggleBtn" type="button">Enable Push</button>
+      <button class="btn btnGhost btnSm" id="pushTestBtn" type="button" hidden>Send Test</button>
+    </div>
+
+    <div class="mSecTitle">Live Activity Alerts</div>
+    <div class="prefGrid" id="prefActivity">
+      <label class="prefItem"><input type="checkbox" data-pref="visit" checked><span>Every visit<small>Deduped (ignores double refresh)</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="word_revealed" checked><span>Word revealed<small>When a user finishes holding</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="share_wa" checked><span>WhatsApp shares<small>Share to WhatsApp tapped</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="share_any" checked><span>Other shares<small>Share anywhere tapped</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="channel_click" checked><span>Channel follows<small>WhatsApp channel button tapped</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="share_fallback" checked><span>In-app fallback<small>Hit Chrome/Safari instruction</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="name_entered"><span>Name entered<small>High volume (optional)</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="lang_toggle"><span>Language switch<small>Toggled EN / FR</small></span></label>
+    </div>
+
+    <div class="mSecTitle">Smart Alerts &amp; Digests</div>
+    <div class="prefGrid" id="prefSmart">
+      <label class="prefItem"><input type="checkbox" data-pref="milestones" checked><span>Visit milestones<small>25, 50, 100, 250, 500, 1000...</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="spike" checked><span>Traffic surge<small>15+ visits in 5 minutes</small></span></label>
+      <label class="prefItem"><input type="checkbox" data-pref="digest" checked><span>Hourly summary<small>Digest when there is activity</small></span></label>
+    </div>
+
+    <div class="mRow" style="margin-top:10px">
+      <button class="btn btnGhost btnSm" id="pushSavePrefs" type="button" hidden>Save Preferences</button>
+    </div>
+
+    <div class="mSecTitle">Send Custom Alert to All Your Devices</div>
+    <div class="mRow">
+      <input class="field" id="bTitle" maxlength="80" placeholder="Title (e.g. Campaign Reminder)">
+      <input class="field" id="bBody" maxlength="200" placeholder="Message (e.g. Check status replies!)">
+      <button class="btn btnAccent btnSm" id="bSendBtn" type="button">Send</button>
+    </div>
+
+    <div class="mSecTitle">Connected Devices (<span id="devCount">0</span>)</div>
+    <div class="devList" id="devList"><div class="empty" style="padding:8px">No devices subscribed yet.</div></div>
+
+    <div class="mMsg" id="pushMsg"></div>
+  </div>
+</div>
+
+<!-- Install Guide Modal (iOS Safari) -->
+<div class="modalBg" id="installModal" hidden>
+  <div class="modalCard" role="dialog" aria-modal="true" style="max-width:420px">
+    <div class="modalHead">
+      <h2>Install Flow Pulse</h2>
+      <button class="btn btnGhost btnSm" id="installClose" type="button">Close</button>
+    </div>
+    <div class="mNote">
+      <b>iPhone / iPad (Safari):</b><br>
+      1. Tap the <b>Share</b> button at the bottom of Safari.<br>
+      2. Scroll down and tap <b>Add to Home Screen</b>.<br>
+      3. Tap <b>Add</b> — Flow Pulse opens full-screen and unlocks iOS Push Alerts!
+    </div>
+    <div class="mNote">
+      <b>Android / PC (Chrome or Edge):</b><br>
+      Open the browser menu and choose <b>Install app</b> / <b>Add to Home screen</b>.
+    </div>
+  </div>
+</div>
+
 <script>
 const $=id=>document.getElementById(id);
 let range='7d',timer=null,autoOn=true,allWords=[],actPage=1,actPages=1,searchTimer=null,lastSeries=[];
@@ -350,6 +460,7 @@ function showApp(){
   loadStats();
   loadActivity();
   syncAutoTimer();
+  refreshPushUI();
 }
 
 async function checkAuth(){
@@ -619,6 +730,269 @@ $('pgLast').addEventListener('click',()=>{if(actPage<actPages){actPage=actPages;
 $('exportBtn').addEventListener('click',()=>{
   const qs=buildActivityParams(false).toString();
   window.location.href='/api/events.csv?'+qs;
+});
+
+// ---------- PWA Service Worker & Install Prompt ----------
+let deferredPrompt=null;
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+const isIos=/iphone|ipad|ipod/i.test(navigator.userAgent||'');
+
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
+  });
+}
+
+window.addEventListener('beforeinstallprompt',e=>{
+  e.preventDefault();
+  deferredPrompt=e;
+  if(!isStandalone())$('installBtn').hidden=false;
+});
+window.addEventListener('appinstalled',()=>{
+  deferredPrompt=null;
+  $('installBtn').hidden=true;
+});
+if(isIos&&!isStandalone()){
+  $('installBtn').hidden=false;
+}
+$('installBtn').addEventListener('click',async()=>{
+  if(deferredPrompt){
+    deferredPrompt.prompt();
+    try{await deferredPrompt.userChoice}catch(e){}
+    deferredPrompt=null;
+    $('installBtn').hidden=true;
+  }else{
+    $('installModal').hidden=false;
+  }
+});
+$('installClose').addEventListener('click',()=>{$('installModal').hidden=true});
+$('installModal').addEventListener('click',e=>{if(e.target===$('installModal'))$('installModal').hidden=true});
+
+// ---------- Web Push (VAPID) ----------
+let currentSub=null,pushEnabled=false,vapidKey='';
+const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
+
+function b64ToUint8(base64){
+  const pad='='.repeat((4-base64.length%4)%4);
+  const b64=(base64+pad).replace(/-/g,'+').replace(/_/g,'/');
+  const raw=atob(b64);
+  const out=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+  return out;
+}
+function guessDeviceLabel(){
+  const ua=navigator.userAgent||'';
+  if(/iphone/i.test(ua))return 'iPhone';
+  if(/ipad/i.test(ua))return 'iPad';
+  if(/android/i.test(ua))return 'Android Phone';
+  if(/windows/i.test(ua))return 'Windows PC';
+  if(/macintosh/i.test(ua))return 'Mac';
+  return 'My Device';
+}
+function setPushMsg(txt,kind){
+  const el=$('pushMsg');
+  el.textContent=txt||'';
+  el.className='mMsg'+(kind?' '+kind:'');
+}
+function collectPrefs(){
+  const out={};
+  document.querySelectorAll('[data-pref]').forEach(el=>{out[el.dataset.pref]=el.checked});
+  return out;
+}
+function applyPrefs(prefs){
+  document.querySelectorAll('[data-pref]').forEach(el=>{
+    if(prefs&&typeof prefs[el.dataset.pref]==='boolean')el.checked=prefs[el.dataset.pref];
+  });
+}
+
+async function refreshPushUI(){
+  $('iosHintBox').hidden=!(isIos&&!isStandalone());
+  if(!pushSupported()){
+    $('pushStatusBox').textContent='This browser does not support Web Push notifications. Try Chrome (Android/PC), Edge, or install Flow Pulse to your Home Screen on iOS 16.4+.';
+    $('pushStatusBox').className='mNote warn';
+    $('pushToggleBtn').disabled=true;
+    $('pushDot').className='btnDot';
+    return;
+  }
+  try{
+    const keyRes=await fetch('/api/push/key',{cache:'no-store'});
+    if(!keyRes.ok)return;
+    const keyData=await keyRes.json();
+    pushEnabled=Boolean(keyData.enabled);
+    vapidKey=keyData.publicKey||'';
+
+    let ep='';
+    try{
+      const reg=await navigator.serviceWorker.getRegistration();
+      if(reg&&reg.pushManager){
+        currentSub=await reg.pushManager.getSubscription();
+        ep=currentSub?currentSub.endpoint:'';
+      }
+    }catch(e){}
+    const stRes=await fetch('/api/push/status?endpoint='+encodeURIComponent(ep),{cache:'no-store'});
+    if(!stRes.ok)return;
+    const st=await stRes.json();
+
+    $('devCount').textContent=st.totalDevices||0;
+    const list=$('devList');
+    if(!st.devices||!st.devices.length){
+      list.innerHTML='<div class="empty" style="padding:8px">No devices subscribed yet.</div>';
+    }else{
+      list.innerHTML=st.devices.map(d=>{
+        const okTxt=d.last_ok_at?'last alert '+fmtTime(d.last_ok_at):'ready';
+        return '<div class="devItem"><span><b>'+esc(d.label)+'</b>'+(d.isCurrent?' <span class="miniTag fr">this device</span>':'')+'</span><small>'+esc(okTxt)+'</small></div>';
+      }).join('');
+    }
+
+    applyPrefs(st.prefs);
+    if(!$('pushLabel').value)$('pushLabel').value=st.label||guessDeviceLabel();
+
+    if(!pushEnabled){
+      $('pushStatusBox').textContent='Server Web Push is not ready yet.';
+      $('pushStatusBox').className='mNote warn';
+      $('pushToggleBtn').disabled=true;
+      $('pushDot').className='btnDot';
+    }else if(currentSub&&st.subscribed){
+      $('pushStatusBox').textContent='Push alerts are ACTIVE on this device. You will receive selected Flow 2027 alerts even when the dashboard is closed.';
+      $('pushStatusBox').className='mNote ok';
+      $('pushToggleBtn').textContent='Disable Push';
+      $('pushToggleBtn').disabled=false;
+      $('pushTestBtn').hidden=false;
+      $('pushSavePrefs').hidden=false;
+      $('pushDot').className='btnDot on';
+    }else if(Notification.permission==='denied'){
+      $('pushStatusBox').textContent='Notifications are blocked in your browser settings. Allow notifications for this site, then try again.';
+      $('pushStatusBox').className='mNote warn';
+      $('pushToggleBtn').textContent='Enable Push';
+      $('pushToggleBtn').disabled=false;
+      $('pushTestBtn').hidden=true;
+      $('pushSavePrefs').hidden=true;
+      $('pushDot').className='btnDot';
+    }else{
+      $('pushStatusBox').textContent='Tap "Enable Push" to get real-time alerts on this device whenever activity happens on Flow 2027.';
+      $('pushStatusBox').className='mNote';
+      $('pushToggleBtn').textContent='Enable Push';
+      $('pushToggleBtn').disabled=false;
+      $('pushTestBtn').hidden=true;
+      $('pushSavePrefs').hidden=true;
+      $('pushDot').className='btnDot';
+    }
+  }catch(e){
+    $('pushStatusBox').textContent='Could not check push status.';
+  }
+}
+
+$('pushBtn').addEventListener('click',()=>{
+  setPushMsg('','');
+  $('pushModal').hidden=false;
+  refreshPushUI();
+});
+$('pushClose').addEventListener('click',()=>{$('pushModal').hidden=true});
+$('pushModal').addEventListener('click',e=>{if(e.target===$('pushModal'))$('pushModal').hidden=true});
+
+$('pushToggleBtn').addEventListener('click',async()=>{
+  if(!pushSupported())return;
+  $('pushToggleBtn').disabled=true;
+  setPushMsg('Working...','');
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const existing=await reg.pushManager.getSubscription();
+    if(existing&&$('pushToggleBtn').textContent==='Disable Push'){
+      await fetch('/api/push/unsubscribe',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({endpoint:existing.endpoint})
+      }).catch(()=>{});
+      await existing.unsubscribe().catch(()=>{});
+      currentSub=null;
+      setPushMsg('Push disabled on this device.','ok');
+    }else{
+      const perm=await Notification.requestPermission();
+      if(perm!=='granted'){
+        setPushMsg('Notification permission was denied.','err');
+        return;
+      }
+      const sub=existing||await reg.pushManager.subscribe({
+        userVisibleOnly:true,
+        applicationServerKey:b64ToUint8(vapidKey)
+      });
+      const r=await fetch('/api/push/subscribe',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          subscription:sub.toJSON(),
+          label:$('pushLabel').value.trim()||guessDeviceLabel(),
+          prefs:collectPrefs()
+        })
+      });
+      if(!r.ok)throw new Error('Subscribe failed');
+      currentSub=sub;
+      setPushMsg('Push enabled! Try "Send Test".','ok');
+    }
+  }catch(e){
+    setPushMsg('Could not update push: '+(e.message||'error'),'err');
+  }finally{
+    $('pushToggleBtn').disabled=false;
+    refreshPushUI();
+  }
+});
+
+$('pushSavePrefs').addEventListener('click',async()=>{
+  if(!currentSub)return;
+  setPushMsg('Saving...','');
+  try{
+    const r=await fetch('/api/push/prefs',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        endpoint:currentSub.endpoint,
+        label:$('pushLabel').value.trim()||guessDeviceLabel(),
+        prefs:collectPrefs()
+      })
+    });
+    if(!r.ok)throw new Error('Save failed');
+    setPushMsg('Preferences saved.','ok');
+    refreshPushUI();
+  }catch(e){
+    setPushMsg('Failed to save preferences.','err');
+  }
+});
+
+$('pushTestBtn').addEventListener('click',async()=>{
+  if(!currentSub)return;
+  setPushMsg('Sending test alert...','');
+  try{
+    const r=await fetch('/api/push/test',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({endpoint:currentSub.endpoint})
+    });
+    const d=await r.json().catch(()=>({}));
+    if(r.ok&&d.sent>0)setPushMsg('Test notification sent! Check your device.','ok');
+    else setPushMsg('Sent: '+(d.sent||0)+', failed: '+(d.failed||0),'err');
+    refreshPushUI();
+  }catch(e){
+    setPushMsg('Test push failed.','err');
+  }
+});
+
+$('bSendBtn').addEventListener('click',async()=>{
+  const title=$('bTitle').value.trim()||'Flow Pulse';
+  const body=$('bBody').value.trim();
+  if(!body)return setPushMsg('Enter a message body first.','err');
+  setPushMsg('Sending broadcast...','');
+  try{
+    const r=await fetch('/api/push/send',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({title,body})
+    });
+    const d=await r.json().catch(()=>({}));
+    if(r.ok){
+      $('bBody').value='';
+      setPushMsg('Sent to '+(d.sent||0)+' device(s)'+(d.removed?' ('+d.removed+' expired removed)':'')+'.','ok');
+    }else{
+      setPushMsg(d.error||'Broadcast failed.','err');
+    }
+    refreshPushUI();
+  }catch(e){
+    setPushMsg('Broadcast failed.','err');
+  }
 });
 
 checkAuth();

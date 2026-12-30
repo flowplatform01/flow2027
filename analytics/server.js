@@ -32,6 +32,41 @@ const ALLOWED_EVENTS = new Set([
 const MAX_BODY_BYTES = 16 * 1024;
 const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DASHBOARD_HTML = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
+const MANIFEST_JSON = fs.readFileSync(path.join(__dirname, 'manifest.webmanifest'), 'utf8');
+const SW_JS = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
+const ICON_FILES = new Set([
+  'icon-192.png',
+  'icon-512.png',
+  'icon-maskable-512.png',
+  'apple-touch-icon.png',
+  'badge-96.png',
+  'favicon-32.png',
+]);
+const VAPID_SUBJECT = String(process.env.VAPID_SUBJECT || 'mailto:admin@flow.ltd').trim();
+const DEFAULT_PUSH_PREFS = {
+  visit: true,
+  name_entered: false,
+  word_revealed: true,
+  share_wa: true,
+  share_any: true,
+  share_fallback: true,
+  channel_click: true,
+  lang_toggle: false,
+  milestones: true,
+  spike: true,
+  digest: true,
+};
+const MILESTONES = [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000];
+
+let webpush = null;
+try {
+  webpush = require('web-push');
+} catch (e) {
+  console.warn('[flow-pulse] web-push module not installed; push notifications disabled.');
+}
+let vapidPublicKey = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+let vapidPrivateKey = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+let pushReady = false;
 
 if (!ADMIN_PASS) {
   console.warn('[flow-pulse] WARNING: ADMIN_PASS is not set. Login will be disabled until configured.');
@@ -43,7 +78,363 @@ if (!process.env.SESSION_SECRET) {
 // ---------- Storage (Postgres in production, in-memory for local dev) ----------
 let pool = null;
 const memEvents = [];
+const memSettings = new Map();
+const memPushSubs = new Map();
 const MAX_MEM_EVENTS = 50000;
+const recentVisitKeys = new Map();
+const recentUniqueVisits5m = [];
+let lastSpikeAt = 0;
+
+function sanitizePrefs(input) {
+  const out = {};
+  const src = input && typeof input === 'object' ? input : {};
+  for (const k of Object.keys(DEFAULT_PUSH_PREFS)) {
+    out[k] = typeof src[k] === 'boolean' ? src[k] : DEFAULT_PUSH_PREFS[k];
+  }
+  return out;
+}
+
+async function getSetting(key) {
+  if (!pool) return memSettings.get(key) || null;
+  const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [key]);
+  return r.rows.length ? r.rows[0].value : null;
+}
+
+async function setSetting(key, value) {
+  if (!pool) {
+    memSettings.set(key, String(value));
+    return;
+  }
+  await pool.query(
+    'INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+    [key, String(value)]
+  );
+}
+
+async function initPush() {
+  if (!webpush) return;
+  if (!vapidPublicKey || !vapidPrivateKey) {
+    const saved = await getSetting('vapid_keys');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.publicKey && parsed.privateKey) {
+          vapidPublicKey = parsed.publicKey;
+          vapidPrivateKey = parsed.privateKey;
+        }
+      } catch (e) {}
+    }
+    if (!vapidPublicKey || !vapidPrivateKey) {
+      const keys = webpush.generateVAPIDKeys();
+      vapidPublicKey = keys.publicKey;
+      vapidPrivateKey = keys.privateKey;
+      await setSetting('vapid_keys', JSON.stringify(keys));
+      console.log('[flow-pulse] Generated and persisted new VAPID keys.');
+    }
+  }
+  webpush.setVapidDetails(VAPID_SUBJECT, vapidPublicKey, vapidPrivateKey);
+  pushReady = true;
+  console.log('[flow-pulse] Web Push (VAPID) ready.');
+}
+
+async function listPushSubs() {
+  if (!pool) return [...memPushSubs.values()];
+  const r = await pool.query(
+    'SELECT endpoint, p256dh, auth, label, prefs, created_at, last_ok_at FROM push_subscriptions ORDER BY created_at DESC'
+  );
+  return r.rows.map(row => ({
+    endpoint: row.endpoint,
+    p256dh: row.p256dh,
+    auth: row.auth,
+    label: row.label || '',
+    prefs: sanitizePrefs(row.prefs),
+    created_at: row.created_at,
+    last_ok_at: row.last_ok_at,
+  }));
+}
+
+async function upsertPushSub(sub, label, prefs) {
+  const rec = {
+    endpoint: sub.endpoint,
+    p256dh: sub.keys.p256dh,
+    auth: sub.keys.auth,
+    label: String(label || '').trim().slice(0, 60),
+    prefs: sanitizePrefs(prefs),
+    created_at: new Date(),
+    last_ok_at: null,
+  };
+  if (!pool) {
+    memPushSubs.set(rec.endpoint, rec);
+    return rec;
+  }
+  await pool.query(
+    `INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, prefs)
+     VALUES ($1, $2, $3, $4, $5::jsonb)
+     ON CONFLICT (endpoint) DO UPDATE
+       SET p256dh = EXCLUDED.p256dh,
+           auth = EXCLUDED.auth,
+           label = EXCLUDED.label,
+           prefs = EXCLUDED.prefs`,
+    [rec.endpoint, rec.p256dh, rec.auth, rec.label, JSON.stringify(rec.prefs)]
+  );
+  return rec;
+}
+
+async function updatePushPrefs(endpoint, prefs, label) {
+  const cleanPrefs = sanitizePrefs(prefs);
+  const cleanLabel = typeof label === 'string' ? label.trim().slice(0, 60) : null;
+  if (!pool) {
+    const existing = memPushSubs.get(endpoint);
+    if (!existing) return false;
+    existing.prefs = cleanPrefs;
+    if (cleanLabel !== null) existing.label = cleanLabel;
+    return true;
+  }
+  const r =
+    cleanLabel !== null
+      ? await pool.query('UPDATE push_subscriptions SET prefs = $2::jsonb, label = $3 WHERE endpoint = $1', [
+          endpoint,
+          JSON.stringify(cleanPrefs),
+          cleanLabel,
+        ])
+      : await pool.query('UPDATE push_subscriptions SET prefs = $2::jsonb WHERE endpoint = $1', [
+          endpoint,
+          JSON.stringify(cleanPrefs),
+        ]);
+  return r.rowCount > 0;
+}
+
+async function deletePushSub(endpoint) {
+  if (!pool) return memPushSubs.delete(endpoint);
+  await pool.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
+  return true;
+}
+
+async function sendPushPayload(sub, payload) {
+  if (!pushReady) return { ok: false, reason: 'not_ready' };
+  try {
+    await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      JSON.stringify(payload),
+      { TTL: 3600 }
+    );
+    if (pool) {
+      pool.query('UPDATE push_subscriptions SET last_ok_at = NOW() WHERE endpoint = $1', [sub.endpoint]).catch(() => {});
+    } else if (memPushSubs.has(sub.endpoint)) {
+      memPushSubs.get(sub.endpoint).last_ok_at = new Date();
+    }
+    return { ok: true };
+  } catch (err) {
+    const code = err && err.statusCode;
+    if (code === 404 || code === 410) {
+      await deletePushSub(sub.endpoint).catch(() => {});
+      return { ok: false, gone: true };
+    }
+    console.warn('[flow-pulse] push send error:', code || err.message);
+    return { ok: false, reason: String(code || err.message) };
+  }
+}
+
+async function broadcastPush(payload, prefKey, onlyEndpoint) {
+  if (!pushReady) return { sent: 0, failed: 0, removed: 0 };
+  const subs = await listPushSubs();
+  let sent = 0, failed = 0, removed = 0;
+  for (const s of subs) {
+    if (onlyEndpoint && s.endpoint !== onlyEndpoint) continue;
+    if (prefKey && !s.prefs[prefKey]) continue;
+    const res = await sendPushPayload(s, payload);
+    if (res.ok) sent++;
+    else if (res.gone) removed++;
+    else failed++;
+  }
+  return { sent, failed, removed };
+}
+
+function describeEventPush(r) {
+  const src = r.utm || (r.from_friend ? 'friend link' : 'direct');
+  const dev = `${r.device || 'Other'}${r.in_app ? ' (in-app)' : ''} - ${String(r.lang || 'en').toUpperCase()}`;
+  switch (r.ev) {
+    case 'visit':
+      return { title: 'New Visit - Flow 2027', body: `From ${src} on ${dev}`, tag: 'flow-ev-visit', url: '/' };
+    case 'name_entered':
+      return { title: 'Name Entered - Flow 2027', body: `Someone started holding (${dev})`, tag: 'flow-ev-name', url: '/' };
+    case 'word_revealed':
+      return {
+        title: `Word Revealed: ${r.word || '2027'}`,
+        body: `Completed on ${dev} (${src})`,
+        tag: 'flow-ev-reveal',
+        url: '/',
+      };
+    case 'share_wa':
+      return {
+        title: 'Shared to WhatsApp',
+        body: `${r.word ? r.word + ' - ' : ''}${dev}`,
+        tag: 'flow-ev-share-wa',
+        renotify: true,
+        url: '/',
+      };
+    case 'share_any':
+      return {
+        title: 'Shared Anywhere',
+        body: `${r.word ? r.word + ' - ' : ''}${dev}`,
+        tag: 'flow-ev-share-any',
+        renotify: true,
+        url: '/',
+      };
+    case 'channel_click':
+      return {
+        title: 'Channel Follow Tapped',
+        body: `From ${r.word || 'poster'} on ${dev}`,
+        tag: 'flow-ev-channel',
+        renotify: true,
+        url: '/',
+      };
+    case 'share_fallback':
+      return {
+        title: 'Share Fallback Shown',
+        body: `Hit Chrome/Safari tip on ${dev}`,
+        tag: 'flow-ev-fallback',
+        url: '/',
+      };
+    case 'lang_toggle':
+      return {
+        title: 'Language Switched',
+        body: `Switched to ${String(r.lang || 'en').toUpperCase()} on ${dev}`,
+        tag: 'flow-ev-lang',
+        url: '/',
+      };
+    default:
+      return null;
+  }
+}
+
+async function checkMilestonesAndSpike(newUniqueVisitsCount) {
+  if (!pushReady || newUniqueVisitsCount <= 0) return;
+  const nowMs = Date.now();
+  for (let i = 0; i < newUniqueVisitsCount; i++) recentUniqueVisits5m.push(nowMs);
+  while (recentUniqueVisits5m.length && nowMs - recentUniqueVisits5m[0] > 5 * 60 * 1000) {
+    recentUniqueVisits5m.shift();
+  }
+
+  // Spike alert: 15+ unique visits in 5 minutes (at most once per 30 minutes)
+  if (recentUniqueVisits5m.length >= 15 && nowMs - lastSpikeAt > 30 * 60 * 1000) {
+    lastSpikeAt = nowMs;
+    await broadcastPush(
+      {
+        title: 'Traffic Surge on Flow 2027',
+        body: `${recentUniqueVisits5m.length} visits in the last 5 minutes!`,
+        tag: 'flow-spike',
+        renotify: true,
+        url: '/',
+      },
+      'spike'
+    );
+  }
+
+  // Milestone alert
+  try {
+    let totalVisits = 0;
+    if (!pool) {
+      totalVisits = memEvents.filter(e => e.ev === 'visit').length;
+    } else {
+      const r = await pool.query("SELECT COUNT(*)::int AS cnt FROM events WHERE ev = 'visit'");
+      totalVisits = r.rows[0].cnt;
+    }
+    const lastMs = Number((await getSetting('last_milestone')) || '0');
+    const reached = MILESTONES.filter(m => m <= totalVisits && m > lastMs);
+    if (reached.length) {
+      const top = reached[reached.length - 1];
+      await setSetting('last_milestone', String(top));
+      await broadcastPush(
+        {
+          title: `Milestone: ${top.toLocaleString()} Visits!`,
+          body: `Flow 2027 just crossed ${top.toLocaleString()} total visits.`,
+          tag: 'flow-milestone',
+          renotify: true,
+          url: '/',
+        },
+        'milestones'
+      );
+    }
+  } catch (e) {
+    console.warn('[flow-pulse] milestone check error:', e.message);
+  }
+}
+
+function handlePushForEvents(rows) {
+  if (!pushReady || !rows.length) return;
+  setImmediate(async () => {
+    try {
+      const subs = await listPushSubs();
+      if (!subs.length) return;
+      const nowMs = Date.now();
+      let newVisits = 0;
+
+      // Prune 30-min dedupe cache
+      if (recentVisitKeys.size > 4000) {
+        for (const [k, v] of recentVisitKeys.entries()) {
+          if (nowMs - v > 30 * 60 * 1000) recentVisitKeys.delete(k);
+        }
+      }
+
+      for (const r of rows) {
+        if (r.ev === 'visit') {
+          const vKey = `${r.vid}|${r.from_friend ? 1 : 0}|${r.utm || ''}`;
+          const prev = recentVisitKeys.get(vKey);
+          if (prev !== undefined && r.ts.getTime() - prev < 30 * 60 * 1000) {
+            continue; // skip duplicate refresh notification
+          }
+          recentVisitKeys.set(vKey, r.ts.getTime());
+          newVisits += 1;
+        }
+        const payload = describeEventPush(r);
+        if (payload) {
+          await broadcastPush(payload, r.ev);
+        }
+      }
+
+      if (newVisits > 0) {
+        await checkMilestonesAndSpike(newVisits);
+      }
+    } catch (e) {
+      console.warn('[flow-pulse] async push error:', e.message);
+    }
+  });
+}
+
+async function runDigestCheck() {
+  if (!pushReady) return;
+  try {
+    const subs = await listPushSubs();
+    if (!subs.some(s => s.prefs.digest)) return;
+    const nowMs = Date.now();
+    const last = Number((await getSetting('last_digest_ts')) || '0');
+    if (last && nowMs - last < 60 * 60 * 1000) return;
+    if (!last) {
+      await setSetting('last_digest_ts', String(nowMs));
+      return;
+    }
+    const sinceIso = new Date(nowMs - 60 * 60 * 1000).toISOString();
+    const stats = await getStats('1h', sinceIso, new Date(nowMs).toISOString());
+    const t = stats.totals;
+    await setSetting('last_digest_ts', String(nowMs));
+    if (t.visits + t.wordRevealed + t.shareTotal + t.channelClicks === 0) return;
+    await broadcastPush(
+      {
+        title: 'Flow 2027 Hourly Summary',
+        body: `${t.visits} visits | ${t.wordRevealed} reveals | ${t.shareTotal} shares | ${t.channelClicks} channel taps`,
+        tag: 'flow-digest',
+        renotify: true,
+        url: '/',
+      },
+      'digest'
+    );
+  } catch (e) {
+    console.warn('[flow-pulse] digest check error:', e.message);
+  }
+}
+
+setInterval(runDigestCheck, 15 * 60 * 1000).unref();
 
 async function initDb() {
   if (!DATABASE_URL) {
@@ -75,6 +466,19 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts DESC);
     CREATE INDEX IF NOT EXISTS idx_events_ev ON events (ev);
     CREATE INDEX IF NOT EXISTS idx_events_vid ON events (vid);
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key VARCHAR(64) PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      label VARCHAR(64) NOT NULL DEFAULT '',
+      prefs JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_ok_at TIMESTAMPTZ
+    );
   `);
   console.log('[flow-pulse] Connected to PostgreSQL and verified schema.');
 }
@@ -585,7 +989,44 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && p === '/health') {
-    return sendJson(res, 200, { ok: true, db: pool ? 'postgres' : 'memory' });
+    return sendJson(res, 200, { ok: true, db: pool ? 'postgres' : 'memory', push: pushReady });
+  }
+
+  if (req.method === 'GET' && p === '/manifest.webmanifest') {
+    res.writeHead(200, {
+      'Content-Type': 'application/manifest+json; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(MANIFEST_JSON);
+    return;
+  }
+
+  if (req.method === 'GET' && p === '/sw.js') {
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Service-Worker-Allowed': '/',
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(SW_JS);
+    return;
+  }
+
+  if (req.method === 'GET' && p.startsWith('/icons/')) {
+    const name = p.slice('/icons/'.length);
+    if (!ICON_FILES.has(name)) return sendJson(res, 404, { error: 'not_found' });
+    const fp = path.join(__dirname, 'icons', name);
+    fs.readFile(fp, (err, buf) => {
+      if (err) return sendJson(res, 404, { error: 'not_found' });
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Cache-Control': 'public, max-age=604800, immutable',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(buf);
+    });
+    return;
   }
 
   if (req.method === 'GET' && (p === '/' || p === '/dashboard')) {
@@ -640,7 +1081,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      if (rows.length) await saveEvents(rows);
+      if (rows.length) {
+        await saveEvents(rows);
+        handlePushForEvents(rows);
+      }
       return sendJson(res, 202, { ok: true, accepted: rows.length });
     } catch (e) {
       if (e && e.message === 'payload_too_large') return sendJson(res, 413, { error: 'payload_too_large' });
@@ -747,13 +1191,135 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === 'GET' && p === '/api/push/key') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    return sendJson(res, 200, { enabled: pushReady, publicKey: pushReady ? vapidPublicKey : '' });
+  }
+
+  if (req.method === 'GET' && p === '/api/push/status') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    try {
+      const endpoint = url.searchParams.get('endpoint') || '';
+      const subs = await listPushSubs();
+      const mine = endpoint ? subs.find(s => s.endpoint === endpoint) : null;
+      return sendJson(res, 200, {
+        enabled: pushReady,
+        totalDevices: subs.length,
+        subscribed: Boolean(mine),
+        label: mine ? mine.label : '',
+        prefs: mine ? mine.prefs : DEFAULT_PUSH_PREFS,
+        devices: subs.map(s => ({
+          label: s.label || 'Unnamed device',
+          created_at: s.created_at,
+          last_ok_at: s.last_ok_at,
+          isCurrent: Boolean(endpoint && s.endpoint === endpoint),
+        })),
+      });
+    } catch (e) {
+      return sendJson(res, 500, { error: 'push_status_error' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/push/subscribe') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    if (!pushReady) return sendJson(res, 503, { error: 'Push notifications are not enabled on server.' });
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const sub = body.subscription;
+      if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
+        return sendJson(res, 400, { error: 'invalid_subscription' });
+      }
+      if (!/^https:\/\//i.test(sub.endpoint)) {
+        return sendJson(res, 400, { error: 'invalid_endpoint' });
+      }
+      const saved = await upsertPushSub(sub, body.label || parseDevice(req.headers['user-agent'] || ''), body.prefs);
+      return sendJson(res, 200, { ok: true, prefs: saved.prefs, label: saved.label });
+    } catch (e) {
+      return sendJson(res, 400, { error: 'bad_request' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/push/prefs') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (!body.endpoint) return sendJson(res, 400, { error: 'missing_endpoint' });
+      const ok = await updatePushPrefs(body.endpoint, body.prefs, body.label);
+      if (!ok) return sendJson(res, 404, { error: 'subscription_not_found' });
+      return sendJson(res, 200, { ok: true, prefs: sanitizePrefs(body.prefs) });
+    } catch (e) {
+      return sendJson(res, 400, { error: 'bad_request' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/push/unsubscribe') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (!body.endpoint) return sendJson(res, 400, { error: 'missing_endpoint' });
+      await deletePushSub(body.endpoint);
+      return sendJson(res, 200, { ok: true });
+    } catch (e) {
+      return sendJson(res, 400, { error: 'bad_request' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/push/test') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    if (!pushReady) return sendJson(res, 503, { error: 'Push not ready.' });
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const result = await broadcastPush(
+        {
+          title: 'Flow Pulse Test Alert',
+          body: 'Push notifications are working on this device.',
+          tag: 'flow-test',
+          renotify: true,
+          url: '/',
+        },
+        null,
+        body.endpoint || null
+      );
+      return sendJson(res, 200, { ok: true, ...result });
+    } catch (e) {
+      return sendJson(res, 500, { error: 'test_failed' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/push/send') {
+    const session = getSession(req);
+    if (!session) return sendJson(res, 401, { error: 'unauthorized' });
+    if (!pushReady) return sendJson(res, 503, { error: 'Push not ready.' });
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const title = String(body.title || 'Flow Pulse').trim().slice(0, 80);
+      const text = String(body.body || '').trim().slice(0, 200);
+      if (!text) return sendJson(res, 400, { error: 'Message body is required.' });
+      const result = await broadcastPush(
+        { title, body: text, tag: 'flow-custom-' + Date.now(), renotify: true, url: '/' },
+        null,
+        null
+      );
+      return sendJson(res, 200, { ok: true, ...result });
+    } catch (e) {
+      return sendJson(res, 400, { error: 'send_failed' });
+    }
+  }
+
   sendJson(res, 404, { error: 'not_found' });
 });
 
 initDb()
+  .then(() => initPush())
   .then(() => {
     server.listen(PORT, '0.0.0.0', () => {
-      console.log(`[flow-pulse] Listening on http://0.0.0.0:${PORT}/ (${pool ? 'postgres' : 'memory'})`);
+      console.log(`[flow-pulse] Listening on http://0.0.0.0:${PORT}/ (${pool ? 'postgres' : 'memory'}, push:${pushReady ? 'on' : 'off'})`);
     });
   })
   .catch(err => {

@@ -20,7 +20,13 @@ Private companion service for `flow-ltd2027.onrender.com`. Accepts tiny anonymiz
    - `SESSION_SECRET`: a long random string
    - `DATABASE_URL`: your Postgres connection string
    - `ALLOWED_ORIGINS`: `https://flow-ltd2027.onrender.com` (add your custom domain later, comma-separated)
+   - *(Optional)* `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — if omitted, VAPID keys are generated automatically and saved in Postgres (`app_settings`).
 5. Deploy, copy your Web Service URL (e.g. `https://flow-ltd2027-pulse.onrender.com`), and set `TRACK_URL` in the root `index.html` to `https://<your-service-url>/api/event`.
+
+## PWA & Push Notifications
+
+- Installable on **Android (Chrome)**, **PC (Chrome/Edge)**, and **iOS 16.4+ (Safari -> Share -> Add to Home Screen)**.
+- Click **Push Alerts** inside the dashboard header to enable VAPID push notifications on each device, pick which events trigger alerts (visits, reveals, WhatsApp shares, channel follows, milestones, traffic surges, hourly summaries), send a test ping, or send a custom alert to all your installed devices.
 
 ## Local test (no Postgres required)
 
