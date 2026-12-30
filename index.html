@@ -74,11 +74,13 @@ button:active{transform:scale(.98)}
 #big b{display:block}
 #big em{display:inline-block;font-style:normal;white-space:pre;animation:drop .6s cubic-bezier(.2,1.6,.4,1) backwards;will-change:transform,opacity}
 @keyframes drop{from{opacity:0;transform:translate3d(0,-1.4em,0) rotate(20deg)}}
-#s3{gap:10px;padding:calc(14px + env(safe-area-inset-top)) 18px calc(44px + env(safe-area-inset-bottom))}
-#card{flex:1;min-height:0;max-width:100%;width:auto;object-fit:contain;border-radius:14px;box-shadow:0 12px 36px #0008;-webkit-touch-callout:default}
-#tip{font-size:.76rem;line-height:1.35;max-width:340px;padding:9px 12px;border-radius:10px;background:#00000066;border:1px solid #ffffff44;color:#fff}
-#how{font-size:.72rem;line-height:1.3;max-width:340px;color:#ffffffd8}
-#wa{background:#25d366;color:#04123f}
+#s3{gap:10px;padding:calc(16px + env(safe-area-inset-top)) 18px calc(48px + env(safe-area-inset-bottom))}
+#card{flex:1;min-height:0;max-width:100%;width:auto;object-fit:contain;border-radius:16px;border:1px solid #ffffff26;box-shadow:0 14px 40px #000a;-webkit-touch-callout:default}
+#tip{font-size:.76rem;line-height:1.35;max-width:340px;padding:10px 13px;border-radius:12px;background:#00000099;border:1.5px solid #ffd46b99;color:#fff;font-weight:700}
+#how{font-size:.72rem;line-height:1.25;max-width:340px;color:#ffffffd8;text-wrap:balance;margin-top:2px}
+#wa{background:#25d366;color:#04123f;padding:15px 16px;box-shadow:0 6px 20px #0005}
+#any{padding:12px 14px;font-size:.86rem;border:1.5px solid #ffffff4d;color:#ffffffe6}
+#s3.no-share #wa,#s3.no-share #any{opacity:.42}
 footer{position:fixed;left:0;right:0;bottom:calc(12px + env(safe-area-inset-bottom));z-index:4;font-size:.7rem;color:#ffffffaa;pointer-events:none}
 footer b{color:#fff;font-size:.9rem}
 footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out infinite;will-change:transform}
@@ -109,14 +111,17 @@ footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out 
 @media (max-height:700px){
   section{gap:12px;padding:calc(16px + env(safe-area-inset-top)) 16px calc(44px + env(safe-area-inset-bottom))}
   input,button{padding:13px 14px;font-size:.94rem}
-  #s3{gap:8px;padding:calc(10px + env(safe-area-inset-top)) 14px calc(38px + env(safe-area-inset-bottom))}
-  #tip{font-size:.72rem;padding:7px 10px}
-  #how{font-size:.68rem}
+  #s3{gap:8px;padding:calc(12px + env(safe-area-inset-top)) 16px calc(42px + env(safe-area-inset-bottom))}
+  #wa{padding:13px 14px;font-size:.94rem}
+  #any{padding:10px 12px;font-size:.82rem}
+  #tip{font-size:.72rem;padding:8px 11px}
+  #how{font-size:.69rem}
   footer{bottom:calc(9px + env(safe-area-inset-bottom));font-size:.64rem}
   footer b{font-size:.82rem}
 }
 @media (max-height:580px){
-  #s3 button{padding:11px 12px;font-size:.88rem}
+  #s3 #wa{padding:11px 12px;font-size:.88rem}
+  #s3 #any{padding:9px 10px;font-size:.78rem}
 }
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.01s!important;animation-iteration-count:1!important;transition-duration:.01s!important}
@@ -151,9 +156,9 @@ footer i{display:inline-block;font-style:normal;animation:wave 2.4s ease-in-out 
 <section id="s3" hidden>
   <img id="card" alt="Your 2027 poster">
   <p id="tip" hidden></p>
-  <p id="how">Tap the green button, then choose WhatsApp</p>
+  <p id="how">Tap green, then pick WhatsApp</p>
   <button id="wa" type="button">Share to WhatsApp</button>
-  <button class="alt" id="any" type="button">Share my picture anywhere</button>
+  <button class="alt" id="any" type="button">Share anywhere</button>
 </section>
 
 <section id="intro">
@@ -244,9 +249,9 @@ function lang(){
   $('next').textContent=tr('Show me','Montre-moi');
   $('h2').innerHTML=tr('Hold the circle.<br>Don’t let go.','Maintiens le cercle.<br>Ne lâche pas.');
   $('hint').textContent=tr('Put your finger on the circle and keep it there','Pose ton doigt sur le cercle et garde-le');
-  $('how').textContent=tr('Tap the green button, then choose WhatsApp','Touche le bouton vert, puis choisis WhatsApp');
+  $('how').textContent=tr('Tap green, then pick WhatsApp','Touche vert, puis choisis WhatsApp');
   $('wa').textContent=tr('Share to WhatsApp','Partager sur WhatsApp');
-  $('any').textContent=tr('Share my picture anywhere','Partager mon image ailleurs');
+  $('any').textContent=tr('Share anywhere','Partager ailleurs');
   $('by').textContent=tr('powered by ','propulsé par ');
   $('lg').textContent=tr('Français','English');
   if(p===0)lastPct=-1;
@@ -553,6 +558,34 @@ function setCardBlob(blob){
   if(oldUrl)setTimeout(()=>URL.revokeObjectURL(oldUrl),500);
   if(!$('s3').hidden)updateShareUI();
 }
+function roundRect(g,rx,ry,rw,rh,rr){
+  g.beginPath();
+  g.moveTo(rx+rr,ry);
+  g.arcTo(rx+rw,ry,rx+rw,ry+rh,rr);
+  g.arcTo(rx+rw,ry+rh,rx,ry+rh,rr);
+  g.arcTo(rx,ry+rh,rx,ry,rr);
+  g.arcTo(rx,ry,rx+rw,ry,rr);
+  g.closePath();
+}
+function wrapLines(g,txt,maxW){
+  const words=txt.split(' '),lines=[];
+  let cur='';
+  for(const wd of words){
+    const test=cur?cur+' '+wd:wd;
+    if(cur&&g.measureText(test).width>maxW){lines.push(cur);cur=wd}else{cur=test}
+  }
+  if(cur)lines.push(cur);
+  if(lines.length===2){
+    let best=null,bestDiff=1e9;
+    for(let i=1;i<words.length;i++){
+      const a=words.slice(0,i).join(' '),b=words.slice(i).join(' ');
+      const wa=g.measureText(a).width,wb=g.measureText(b).width;
+      if(wa<=maxW&&wb<=maxW&&Math.abs(wa-wb)<bestDiff){bestDiff=Math.abs(wa-wb);best=[a,b]}
+    }
+    if(best)return best;
+  }
+  return lines;
+}
 function renderPosterCanvas(w){
   const o=document.createElement('canvas');
   o.width=1080;o.height=1920;
@@ -560,17 +593,91 @@ function renderPosterCanvas(w){
   const k=WORDS.indexOf(w),ac2=THEME[k][2];
   paint(g,k,w[2]);
   g.textAlign='center';
-  const T=(s,ty,z,col,wt=700)=>{do g.font=wt+' '+z+'px Unbounded,system-ui,sans-serif';while(g.measureText(s).width>960&&--z>20);g.fillStyle=col;g.fillText(s,540,ty)};
-  T('2027',260,200,'#fff',900);
-  T(me.toUpperCase(),600,80,ac2);
-  T(tr('my word is','mon mot est'),700,46,'#fff',400);
-  g.save();g.translate(400,790);g.scale(2.8,2.8);g.strokeStyle=ac2;g.lineWidth=6;g.lineCap=g.lineJoin='round';g.stroke(new Path2D(w[2]));g.restore();
-  const L=tx(w)[0].split(' ');
-  L.forEach((t,i)=>T(t,1210+i*140,130,'#fff',900));
-  T(tx(w)[1],1240+L.length*140,44,'#fff',400);
-  T(tr('What is YOUR word?','Et TON mot, c’est quoi ?'),1640,64,'#fff',900);
-  T(link()?link().replace(/^https?:\/\//,''):tr('Ask me for the link','Demande-moi le lien'),1720,34,'#fff',400);
-  T(tr('powered by','propulsé par')+' flow.ltd',1850,36,'#fff');
+  const T=(s,ty,z,col,wt=700,maxW=940)=>{
+    let fz=z;
+    do g.font=wt+' '+fz+'px Unbounded,system-ui,sans-serif';
+    while(g.measureText(s).width>maxW&&--fz>20);
+    g.fillStyle=col;
+    g.fillText(s,540,ty);
+    return fz;
+  };
+
+  // Top year stamp + short accent rule (frames the poster without stealing focus)
+  g.save();
+  g.shadowColor='rgba(0,0,0,.25)';g.shadowBlur=16;
+  T('2027',212,126,'#fff',900);
+  g.restore();
+  g.fillStyle=ac2;g.globalAlpha=.88;
+  roundRect(g,482,254,116,7,3.5);g.fill();
+  g.globalAlpha=1;
+
+  // Identity stack locked cleanly under 2027
+  T(me.toUpperCase(),388,70,ac2,700,920);
+  T(tr('my word is','mon mot est'),458,36,'rgba(255,255,255,.86)',400,880);
+
+  // Subtle dark frosted halo + rim ring behind emblem so it reads cleanly over all 8 patterns
+  const ecx=540,ecy=695;
+  g.save();
+  g.fillStyle='rgba(0,0,0,.22)';
+  g.beginPath();g.arc(ecx,ecy,176,0,6.283185);g.fill();
+  g.strokeStyle=ac2;g.globalAlpha=.38;g.lineWidth=3;
+  g.beginPath();g.arc(ecx,ecy,176,0,6.283185);g.stroke();
+  g.globalAlpha=1;
+  g.shadowColor=ac2;g.shadowBlur=18;
+  g.translate(ecx-120,ecy-120);g.scale(2.4,2.4);
+  g.strokeStyle=ac2;g.lineWidth=6.5;g.lineCap=g.lineJoin='round';
+  g.stroke(new Path2D(w[2]));
+  g.restore();
+
+  // Unified hero word block (ALL lines share one size so line 2 never dwarfs line 1)
+  const wordLines=tx(w)[0].split(' ');
+  let hz=136;
+  while(hz>54){
+    g.font='900 '+hz+'px Unbounded,system-ui,sans-serif';
+    if(wordLines.every(t=>g.measureText(t).width<=940))break;
+    hz-=2;
+  }
+  const lead=Math.round(hz*1.16);
+  const blockH=hz+(wordLines.length-1)*lead;
+  const wordCenterY=1092;
+  const firstBase=wordCenterY-blockH/2+hz*.82;
+  g.save();
+  g.font='900 '+hz+'px Unbounded,system-ui,sans-serif';
+  g.fillStyle='#fff';
+  g.shadowColor='rgba(0,0,0,.3)';g.shadowBlur=22;g.shadowOffsetY=6;
+  wordLines.forEach((t,i)=>g.fillText(t,540,firstBase+i*lead));
+  g.restore();
+
+  // Wrapped tagline (keeps natural readable size even on long French text)
+  g.font='400 40px Unbounded,system-ui,sans-serif';
+  g.fillStyle='rgba(255,255,255,.92)';
+  const tagLines=wrapLines(g,tx(w)[1],860);
+  const tagStartY=Math.min(1320,firstBase+(wordLines.length-1)*lead+92);
+  tagLines.forEach((ln,i)=>g.fillText(ln,540,tagStartY+i*54));
+
+  // Separated bottom invite card for instant WhatsApp Status readability
+  g.save();
+  g.fillStyle='rgba(0,0,0,.28)';
+  roundRect(g,84,1486,912,214,34);g.fill();
+  g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=2.5;
+  roundRect(g,84,1486,912,214,34);g.stroke();
+  g.restore();
+  T(tr('What is YOUR word?','Et TON mot, c’est quoi ?'),1574,52,'#fff',900,840);
+  const cleanLink=link()?link().replace(/^https?:\/\//,'').replace(/\/$/,''):'';
+  T(cleanLink||tr('Ask me for the link','Demande-moi le lien'),1644,30,ac2,700,840);
+
+  // Quiet, balanced footer brand signature
+  const pTxt=tr('powered by ','propulsé par '),bTxt='flow.ltd';
+  g.textAlign='left';
+  g.font='400 30px Unbounded,system-ui,sans-serif';
+  const pw=g.measureText(pTxt).width;
+  g.font='700 32px Unbounded,system-ui,sans-serif';
+  const bw=g.measureText(bTxt).width;
+  const fx=540-(pw+bw)/2;
+  g.font='400 30px Unbounded,system-ui,sans-serif';
+  g.fillStyle='rgba(255,255,255,.72)';g.fillText(pTxt,fx,1818);
+  g.font='700 32px Unbounded,system-ui,sans-serif';
+  g.fillStyle='#fff';g.fillText(bTxt,fx+pw,1818);
   return o;
 }
 function poster(w){
@@ -602,6 +709,7 @@ function canShareFiles(fObj){
   try{return !!navigator.canShare({files:[fObj]})}catch(e){return false}
 }
 function showOpenBrowserTip(){
+  $('s3').classList.add('no-share');
   $('how').hidden=true;
   $('tip').textContent=tr('Open this page in Chrome or Safari to share your picture.','Ouvre cette page dans Chrome ou Safari pour partager ton image.');
   $('tip').hidden=false;
@@ -609,6 +717,7 @@ function showOpenBrowserTip(){
 function updateShareUI(){
   if(!file)return;
   if(canShareFiles(file)){
+    $('s3').classList.remove('no-share');
     $('how').hidden=false;
     $('tip').hidden=true;
   }else{
